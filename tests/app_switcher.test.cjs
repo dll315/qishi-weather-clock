@@ -22,3 +22,12 @@ test('the switcher has a quick controls shortcut and guards direct video drawing
   assert.ok(read('clock_hardware.inc').includes('!appSwitcherVisible'));
   assert.ok(read('clock_weather.inc').includes('controlPanelVisible || controlPanelShowRequested || appSwitcherVisible'));
 });
+
+test('close and resume have separate non-overlapping controls on each row', () => {
+  const code = read('clock_switcher.inc');
+  assert.match(code, /card\.row = lv_obj_create\(switcherList\)/);
+  assert.match(code, /lv_obj_clear_flag\(card\.row, LV_OBJ_FLAG_SCROLLABLE \| LV_OBJ_FLAG_CLICKABLE\)/);
+  assert.match(code, /auto \*resume = lv_btn_create\(card\.row\)/);
+  assert.match(code, /lv_obj_add_event_cb\(resume,/);
+  assert.match(code, /TABLER_ICON_X, 32/);
+});

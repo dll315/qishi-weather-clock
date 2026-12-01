@@ -397,29 +397,43 @@ void createSwitcher(lv_obj_t *screen) {
   lv_obj_set_style_text_align(switcherEmpty, LV_TEXT_ALIGN_CENTER, 0);
   for (size_t i = 0; i < SWITCHER_APP_COUNT; ++i) {
     auto &card = switcherCards[i];
-    card.row = lv_btn_create(switcherList);
-    lv_obj_set_size(card.row, 420, 88);
+    constexpr lv_coord_t rowWidth = 420;
+    constexpr lv_coord_t rowHeight = 88;
+    constexpr lv_coord_t closeWidth = 80;
+    constexpr lv_coord_t closeMargin = 6;
+    card.row = lv_obj_create(switcherList);
+    lv_obj_remove_style_all(card.row);
+    lv_obj_set_size(card.row, rowWidth, rowHeight);
     lv_obj_set_style_radius(card.row, 17, 0);
     lv_obj_set_style_pad_all(card.row, 0, 0);
     lv_obj_set_style_bg_color(card.row, lv_color_hex(0x24374B), 0);
-    lv_obj_set_style_shadow_width(card.row, 0, 0);
-    lv_obj_clear_flag(card.row, LV_OBJ_FLAG_SCROLLABLE);
-    personalLabel(card.row, switcherNames[i], 20, 8, 290, switcherAccents[i]);
-    card.status = personalLabel(card.row, "", 0, 0, 290, 0xC5D3E0);
+    lv_obj_set_style_bg_opa(card.row, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(card.row, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+    auto *resume = lv_btn_create(card.row);
+    lv_obj_remove_style_all(resume);
+    lv_obj_set_size(resume, rowWidth - closeWidth - 2 * closeMargin, rowHeight);
+    lv_obj_set_pos(resume, 0, 0);
+    lv_obj_set_style_radius(resume, 17, 0);
+    lv_obj_set_style_bg_color(resume, lv_color_hex(0x314962), LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(resume, LV_OPA_COVER, LV_STATE_PRESSED);
+    personalLabel(resume, switcherNames[i], 20, 8, 290, switcherAccents[i]);
+    card.status = personalLabel(resume, "", 0, 0, 290, 0xC5D3E0);
     lv_obj_align(card.status, LV_ALIGN_BOTTOM_LEFT, 20, -8);
-    lv_obj_add_event_cb(card.row, [](lv_event_t *event) {
+    lv_obj_add_event_cb(resume, [](lv_event_t *event) {
       queueSwitcherAction(SwitcherAction::Resume, static_cast<SwitcherApp>(
         reinterpret_cast<uintptr_t>(lv_event_get_user_data(event))));
     }, LV_EVENT_CLICKED, reinterpret_cast<void *>(i));
-    auto *close = personalButton(card.row, "", 0, 0, 44, 0x384D62,
+    auto *close = personalButton(card.row, "", 0, 0, closeWidth, 0x3D536A,
       [](lv_event_t *event) {
         queueSwitcherAction(SwitcherAction::Close, static_cast<SwitcherApp>(
           reinterpret_cast<uintptr_t>(lv_obj_get_user_data(lv_event_get_target(event)))));
       });
-    lv_obj_set_height(close, 44);
-    auto *closeIcon = createTablerIcon(close, TABLER_ICON_X, 19, lv_color_hex(0xDBE6F1));
+    lv_obj_set_height(close, rowHeight - 2 * closeMargin);
+    lv_obj_set_ext_click_area(close, closeMargin);
+    auto *closeIcon = createTablerIcon(close, TABLER_ICON_X, 32, lv_color_hex(0xF2F7FE));
     lv_obj_center(closeIcon);
-    lv_obj_align(close, LV_ALIGN_RIGHT_MID, -17, 0);
+    lv_obj_align(close, LV_ALIGN_RIGHT_MID, -closeMargin, 0);
     lv_obj_set_user_data(close, reinterpret_cast<void *>(i));
   }
   personalButton(switcherPage, "应用列表", 25, 419, 202, 0x315976,

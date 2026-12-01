@@ -648,9 +648,16 @@ async function refreshStatus(){
       weatherKey.placeholder=status.weather_key_set?'已保存，同一 Host 可留空':'输入 API Key';
       weatherAutoLocation.checked=status.weather_auto_location!==false;
       const parts=(status.weather_location||'').split(',');
-      if(parts.length===2){weatherLongitude.value=parts[0];weatherLatitude.value=parts[1]}
+      weatherLongitude.value=parts.length===2?parts[0]:'';
+      weatherLatitude.value=parts.length===2?parts[1]:'';
+      const source=status.weather_location_source;
+      if(source==='ip')weatherLocationState.textContent='公网 IP 定位（估算）'+(status.weather_city?'：'+status.weather_city:' · 正在查询城市');
+      else if(source==='manual')weatherLocationState.textContent='手动坐标'+(status.weather_city?'：'+status.weather_city:status.weather_location?' · 正在查询城市':'');
+      else if(source==='pending')weatherLocationState.textContent='正在获取公网 IP 所在城市…';
+      else if(source==='unavailable')weatherLocationState.textContent='公网 IP 定位失败，设备将自动重试，也可填写手动坐标。';
+      else if(status.weather_city)weatherLocationState.textContent='当前定位：'+status.weather_city;
+      else syncSettingState();
     }
-    if(status.weather_city)weatherLocationState.textContent='当前定位：'+status.weather_city+(status.weather_timezone?' · '+status.weather_timezone:'');else syncSettingState();
   }catch(e){$('#state').textContent='设备暂时无响应'}
   finally{clearTimeout(timeout);statusRequestPending=false}
 }

@@ -5,4 +5,4 @@
 - 字体和 Tabler 图标的许可见 [licenses](licenses) 及 [固件字体目录](arduino/08_LVGL_Clock/src/fonts)。GrokBot 眼形版权归 nasawz，沿用 [BSD-3-Clause](licenses/GrokBot-BSD-3-Clause.txt)。
 - ESP Audio Codec 的 [许可文件](arduino/libraries/ClockXiaozhiAudio/licenses/codec-LICENSE) 和 ESP_NEW_JPEG 的 [许可文件](arduino/libraries/ESP_New_JPEG/LICENSE) 对这些预编译文件设有 Espressif 产品使用限制。ESP WebSocket 组件沿用 [Apache-2.0](arduino/libraries/ClockXiaozhiAudio/licenses/websocket-LICENSE)。
 - 礼盒图案由项目作者提供。公开版木鱼使用本项目的原创轮廓和合成音频。
-- 原作者 JWP 壁纸素材可从其 [发布目录](https://github.com/maxiumlee/ESP32-S3-LVGL-Clock/tree/main/tfcard/wallpaper) 获取。
+- 动态天气壁纸上手包收录原作者发布的 12 个 JWP 文件。素材保持原样，随包附原工程许可与逐文件 SHA-256。 [原作者发布目录](https://github.com/maxiumlee/ESP32-S3-LVGL-Clock/tree/299ab2e63ea85f3463edc8fd8fd75142573c50fa/tfcard/wallpaper)

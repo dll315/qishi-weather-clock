@@ -14,6 +14,18 @@
 
 [完整操作手册](docs/使用说明.md)
 
+## 下载固件和天气壁纸
+
+[GitHub Releases](https://github.com/dll315/qishi-weather-clock/releases/latest) 提供与公开源码对应的烧录镜像、动态天气壁纸和 `SHA256SUMS.txt`。
+
+| 发布文件 | 用途 |
+| --- | --- |
+| `Full16MB.bin` | 首次安装的完整 16 MB 镜像，从 `0x0` 写入 |
+| `UpdateApp.bin` | 已运行相同分区版本时仅更新应用，从 `0x10000` 写入，关闭全片擦除 |
+| `qishi-weather-wallpapers-tf.zip` | 6 类天气的 12 个横竖屏 JWP 壁纸，解压后将 `wallpaper` 放入 FAT32 TF 卡根目录 |
+
+公开版木鱼使用项目自制图案与合成敲击音。图片中的时间、天气与网络信息为演示数据。
+
 ## 从源码构建
 
 需要 Arduino IDE 2.x 或 Arduino CLI、Espressif Arduino ESP32 **3.3.10**。使用 USB 数据线连接目标板。Arduino IDE 中打开 `arduino/08_LVGL_Clock/08_LVGL_Clock.ino`，编译时使用仓库的 `arduino/libraries`，可按以下命令指定。
@@ -43,7 +55,9 @@ node --test tests/*.test.cjs
 | 音乐与歌词 | `/music/song.mp3` 和 `/music/song.lrc` |
 | 视频与音轨 | `/video/clip.mjpeg` 和可选的 `/video/clip.wav` |
 
-动态天气 JWP 从 [原作者壁纸目录](https://github.com/maxiumlee/ESP32-S3-LVGL-Clock/tree/main/tfcard/wallpaper) 获取。项目提供 [壁纸转换源码](tools/wallpaper_builder) 和 [视频转换源码](tools/windows_converter)。电子木鱼的开源版内置原创图案和合成音，并保留 TF 卡自定义接口。
+上手包包含晴、多云、阴、雾、霾和夜景六类。每类横屏为 480 × 360，同名竖屏版为 360 × 480，位于该类的 `rotated` 目录。卡插入后，在桌面短按 PWR 再按 KEY 进入动态天气。接入和风天气后可按实时天气分类。公网 IP 定位用于估算城市，也可在后台输入手动坐标。
+
+壁纸包的所有素材与 maxiumlee 原仓库的 Git LFS 校验记录一致，压缩包附原项目许可、使用说明和逐文件校验值。项目提供壁纸和视频的转换源码。 [原作者壁纸目录](https://github.com/maxiumlee/ESP32-S3-LVGL-Clock/tree/main/tfcard/wallpaper) · [壁纸转换](tools/wallpaper_builder) · [视频转换](tools/windows_converter)
 
 ## 许可证
 

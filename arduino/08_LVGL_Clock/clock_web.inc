@@ -347,6 +347,9 @@ void handleStatus() {
   json += jsonEscape(weatherLocation);
   json += F("\",\"weather_auto_location\":");
   json += weatherAutoLocationEnabled ? F("true") : F("false");
+  json += F(",\"weather_location_source\":\"");
+  json += WeatherWallpaper::weatherLocationSource();
+  json += '"';
   char resolvedCity[sizeof(WeatherWallpaper::resolvedWeatherCity)]{};
   char resolvedTimezone[sizeof(WeatherWallpaper::resolvedWeatherTimezone)]{};
   portENTER_CRITICAL(&WeatherWallpaper::stateMux);
@@ -455,6 +458,8 @@ void handleWeatherSettings() {
   weatherAutoLocationEnabled = automatic;
   if (haveManualCoordinates)
     weatherLocation = longitude + ',' + latitude;
+  else
+    weatherLocation.clear();
   preferences.putString("weather_host", weatherApiHost);
   preferences.putString("weather_key", weatherApiKey);
   preferences.putString("weather_loc", weatherLocation);

@@ -5,6 +5,66 @@ constexpr uint32_t DAILY_RETRY_MS = 5UL * 60UL * 1000UL;
 constexpr lv_coord_t QUOTE_TEXT_WIDTH = 350;
 constexpr lv_coord_t QUOTE_VIEW_HEIGHT = 214;
 constexpr lv_coord_t QUOTE_AUTHOR_GAP = 16;
+
+// The shared font contains the full GB2312 set. Scale every glyph from that
+// same source so a quote never mixes two typefaces or optical sizes.
+constexpr int QUOTE_GLYPH_LIMIT = 48;
+constexpr int quoteScale(int value) {
+  return (value * 7 + (value < 0 ? -2 : 2)) / 5;
+}
+
+uint8_t sharpenQuoteAlpha(int coverage) {
+  // Tighten the antialiased edge and fill thin strokes lost when enlarging
+  // the two-bit source. The intermediate alpha values still smooth diagonals.
+  return static_cast<uint8_t>(std::clamp((coverage * 3 - 128) / 2 + 12, 0, 255));
+}
+
+bool largeQuoteGlyph(const lv_font_t *, lv_font_glyph_dsc_t *glyph,
+                     uint32_t letter, uint32_t next) {
+  if (!music_song_26.get_glyph_dsc(&music_song_26, glyph, letter, next)) return false;
+  glyph->adv_w = quoteScale(glyph->adv_w);
+  glyph->box_w = quoteScale(glyph->box_w);
+  glyph->box_h = quoteScale(glyph->box_h);
+  glyph->ofs_x = quoteScale(glyph->ofs_x);
+  glyph->ofs_y = quoteScale(glyph->ofs_y);
+  glyph->bpp = 8;
+  return glyph->box_w <= QUOTE_GLYPH_LIMIT && glyph->box_h <= QUOTE_GLYPH_LIMIT;
+}
+
+const uint8_t *largeQuoteBitmap(const lv_font_t *, uint32_t letter) {
+  lv_font_glyph_dsc_t source{};
+  if (!music_song_26.get_glyph_dsc(&music_song_26, &source, letter, 0) ||
+      !source.box_w || !source.box_h || source.bpp != 2) return nullptr;
+  const int width = quoteScale(source.box_w), height = quoteScale(source.box_h);
+  if (width > QUOTE_GLYPH_LIMIT || height > QUOTE_GLYPH_LIMIT) return nullptr;
+  const uint8_t *packed = music_song_26.get_glyph_bitmap(&music_song_26, letter);
+  if (!packed) return nullptr;
+
+  static uint8_t alpha[QUOTE_GLYPH_LIMIT * QUOTE_GLYPH_LIMIT];
+  const auto pixel = [&](int x, int y) -> int {
+    const int index = y * source.box_w + x;
+    return ((packed[index / 4] >> (6 - 2 * (index % 4))) & 3) * 85;
+  };
+  for (int y = 0; y < height; ++y) {
+    const int sy = height > 1 ? y * (source.box_h - 1) * 16 / (height - 1) : 0;
+    const int y0 = sy / 16, y1 = std::min<int>(y0 + 1, source.box_h - 1), fy = sy % 16;
+    for (int x = 0; x < width; ++x) {
+      const int sx = width > 1 ? x * (source.box_w - 1) * 16 / (width - 1) : 0;
+      const int x0 = sx / 16, x1 = std::min<int>(x0 + 1, source.box_w - 1), fx = sx % 16;
+      const int top = pixel(x0, y0) * (16 - fx) + pixel(x1, y0) * fx;
+      const int bottom = pixel(x0, y1) * (16 - fx) + pixel(x1, y1) * fx;
+      alpha[y * width + x] = sharpenQuoteAlpha((top * (16 - fy) + bottom * fy + 128) / 256);
+    }
+  }
+  return alpha;
+}
+
+const lv_font_t largeQuoteFont = {
+  .get_glyph_dsc = largeQuoteGlyph,
+  .get_glyph_bitmap = largeQuoteBitmap,
+  .line_height = 42,
+  .base_line = 10,
+};
 constexpr const char *DAILY_LOCAL_QUOTES[] = {
   "给今天留一段空白，写下你最想记住的事。",
   "路上的风景，不必等到抵达才算数。",
@@ -297,7 +357,7 @@ void updateQuotePage() {
   quoteShownDay = birthday::dateCode(date);
   char dateText[48] = {};
   if (birthday::valid(date)) {
-    snprintf(dateText, sizeof(dateText), "%04d / %02d / %02d", date.year, date.month, date.day);
+    snprintf(dateText, sizeof(dateText), "%04d-%02d-%02d", date.year, date.month, date.day);
   }
   lv_label_set_text(quoteDateLabel, dateText);
   const bool hasRemote = quoteConfig.url[0] && quoteCache.text[0] && !quoteShowingLocal;
@@ -367,9 +427,9 @@ void createQuotePage(lv_obj_t *screen) {
   lv_obj_set_style_bg_opa(quotePage, LV_OPA_COVER, 0);
   lv_obj_clear_flag(quotePage, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
   lv_obj_add_event_cb(quotePage, appPageGestureEvent, LV_EVENT_GESTURE, nullptr);
-  auto *title = personalLabel(quotePage, "每日一言", 34, 29, 230, 0xECDDBB);
+  auto *title = personalLabel(quotePage, "每日一言", 34, 27, 170, 0xECDDBB, &largeQuoteFont);
   lv_obj_set_style_text_letter_space(title, 3, 0);
-  quoteDateLabel = personalLabel(quotePage, "", 285, 34, 158, 0xA8C1B4, &lv_font_montserrat_16);
+  quoteDateLabel = personalLabel(quotePage, "", 223, 27, 220, 0xA8C1B4, &largeQuoteFont);
   lv_obj_set_style_text_align(quoteDateLabel, LV_TEXT_ALIGN_RIGHT, 0);
   lv_obj_t *card = lv_obj_create(quotePage);
   lv_obj_set_pos(card, 28, 87);
@@ -395,11 +455,11 @@ void createQuotePage(lv_obj_t *screen) {
   lv_obj_set_flex_flow(quoteScroll, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_flex_align(quoteScroll, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_set_style_pad_row(quoteScroll, QUOTE_AUTHOR_GAP, 0);
-  quoteTextLabel = personalLabel(quoteScroll, "", 0, 0, QUOTE_TEXT_WIDTH, 0xFFF4DD, &music_song_26);
-  lv_obj_set_style_text_line_space(quoteTextLabel, 11, 0);
-  lv_obj_set_style_text_letter_space(quoteTextLabel, 2, 0);
-  quoteAuthorLabel = personalLabel(quoteScroll, "", 0, 0, QUOTE_TEXT_WIDTH, 0xB1CCB8);
+  quoteTextLabel = personalLabel(quoteScroll, "", 0, 0, QUOTE_TEXT_WIDTH, 0xFFFAEF, &largeQuoteFont);
+  quoteAuthorLabel = personalLabel(quoteScroll, "", 0, 0, QUOTE_TEXT_WIDTH, 0xDCEDE1, &largeQuoteFont);
   for (auto *label : {quoteTextLabel, quoteAuthorLabel}) {
+    lv_obj_set_style_text_line_space(label, 8, 0);
+    lv_obj_set_style_text_letter_space(label, 2, 0);
     lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
   }

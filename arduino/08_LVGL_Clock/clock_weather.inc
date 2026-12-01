@@ -319,6 +319,8 @@ uint16_t currentAqi = 0;
 bool currentAqiValid = false;
 int16_t currentFeelsLikeC = 0;
 char resolvedWeatherLocation[40]{};
+bool weatherCityLocalized = false;
+bool weatherIpLookupFailed = false;
 char resolvedWeatherCity[48]{};
 char resolvedWeatherTimezone[48]{};
 volatile bool weatherInfoPending = true;
@@ -368,6 +370,25 @@ volatile int8_t serialOverrideScene = -1;
 TaskHandle_t networkTaskHandle = nullptr;
 bool networkServiceStarted = false;
 volatile bool weatherRefreshRequested = false;
+
+struct WeatherQuerySettings {
+  char host[97]{};
+  char key[129]{};
+  char location[48]{};
+  bool automatic = false;
+  uint32_t revision = 0;
+};
+
+WeatherQuerySettings publishedWeatherSettings;
+// Used exclusively by the network task throughout a single refresh cycle.
+WeatherQuerySettings activeWeatherSettings;
+
+bool lockCurrentWeatherResult() {
+  portENTER_CRITICAL(&stateMux);
+  if (activeWeatherSettings.revision == publishedWeatherSettings.revision) return true;
+  portEXIT_CRITICAL(&stateMux);
+  return false;
+}
 bool tlsMemoryPressureObserved = false;
 WiFiClientSecure *qweatherSessionClient = nullptr;
 HTTPClient *qweatherSessionHttp = nullptr;
@@ -997,8 +1018,9 @@ void createInfoPage(lv_obj_t *screen) {
     weatherInfoOverviewPage, "--", &lv_font_montserrat_32, lv_color_white());
   lv_obj_set_pos(weatherInfoLocationLabel, 37, 7);
   lv_obj_set_width(weatherInfoLocationLabel, 267);
+  lv_obj_set_style_text_font(weatherInfoLocationLabel, &music_song_26, 0);
   lv_obj_set_style_text_align(weatherInfoLocationLabel, LV_TEXT_ALIGN_LEFT, 0);
-  lv_label_set_long_mode(weatherInfoLocationLabel, LV_LABEL_LONG_DOT);
+  lv_label_set_long_mode(weatherInfoLocationLabel, LV_LABEL_LONG_SCROLL_CIRCULAR);
 
   weatherInfoUpdatedLabel = createWeatherInfoLabel(
     weatherInfoOverviewPage, "等待更新", &lv_font_montserrat_22,
@@ -1106,6 +1128,7 @@ void createInfoPage(lv_obj_t *screen) {
     weatherInfoTrendPage, "--", &lv_font_montserrat_28, lv_color_white());
   lv_obj_set_pos(weatherTrendLocationLabel, 32, 7);
   lv_obj_set_width(weatherTrendLocationLabel, 432);
+  lv_obj_set_style_text_font(weatherTrendLocationLabel, &music_song_26, 0);
   lv_label_set_long_mode(weatherTrendLocationLabel, LV_LABEL_LONG_DOT);
 
   lv_obj_t *hourlyCard = createWeatherInfoCard(
@@ -3336,12 +3359,14 @@ void *reserveTlsHandshakeWindow(const char *label) {
 
 bool fetchQWeatherJson(const String &resource, const char *label, String &json) {
   if (playerVideoMode && weatherPageVisible) return false;
+  if (!lockCurrentWeatherResult()) return false;
+  portEXIT_CRITICAL(&stateMux);
   if (!qweatherSessionClient || !qweatherSessionHttp) {
     Serial.printf("%s: shared HTTPS session unavailable\n", label);
     return false;
   }
-  String host = weatherApiHost;
-  const String key = weatherApiKey;
+  String host = activeWeatherSettings.host;
+  const String key = activeWeatherSettings.key;
   host.trim();
   host.replace("https://", "");
   host.replace("http://", "");
@@ -3518,63 +3543,90 @@ String effectiveWeatherLocation() {
   portENTER_CRITICAL(&stateMux);
   strlcpy(automatic, resolvedWeatherLocation, sizeof(automatic));
   portEXIT_CRITICAL(&stateMux);
-  if (weatherAutoLocationEnabled && automatic[0]) return String(automatic);
-  return weatherLocation;
+  if (activeWeatherSettings.automatic && automatic[0]) return String(automatic);
+  double lon = 0, lat = 0;
+  char extra = 0;
+  if (sscanf(activeWeatherSettings.location, "%lf,%lf%c", &lon, &lat, &extra) == 2 &&
+      lon >= -180 && lon <= 180 && lat >= -90 && lat <= 90) {
+    snprintf(automatic, sizeof(automatic), "%.2f,%.2f", lon, lat);
+    return String(automatic);
+  }
+  return String(activeWeatherSettings.location);
+}
+
+const char *weatherLocationSource() {
+  portENTER_CRITICAL(&stateMux);
+  const bool located = resolvedWeatherLocation[0] != '\0';
+  const bool failed = weatherIpLookupFailed;
+  portEXIT_CRITICAL(&stateMux);
+  if (!weatherAutoLocationEnabled) return "manual";
+  if (located) return "ip";
+  if (!failed) return "pending";
+  return weatherLocation.isEmpty() ? "unavailable" : "manual";
+}
+
+String weatherLocationHeading(const char *city) {
+  if (*city) return String(city);
+  const char *source = weatherLocationSource();
+  if (strcmp(source, "pending") == 0) return "正在定位";
+  if (strcmp(source, "ip") == 0) return "IP 定位";
+  if (strcmp(source, "manual") == 0 && !weatherLocation.isEmpty()) return "手动定位";
+  return "位置未知";
+}
+
+struct WeatherIpLocation {
+  char coordinates[sizeof(resolvedWeatherLocation)]{};
+  char city[sizeof(resolvedWeatherCity)]{};
+  char timezone[sizeof(resolvedWeatherTimezone)]{};
+};
+
+bool parseWeatherIpLocation(const String &body, bool ipWho, WeatherIpLocation &location) {
+  std::unique_ptr<cJSON, decltype(&cJSON_Delete)> json(
+    cJSON_ParseWithOpts(body.c_str(), nullptr, true), cJSON_Delete);
+  const cJSON *success = cJSON_GetObjectItemCaseSensitive(json.get(), ipWho ? "success" : "status");
+  if (ipWho ? !cJSON_IsTrue(success)
+            : (!cJSON_IsString(success) || strcmp(success->valuestring, "success") != 0)) return false;
+  const cJSON *latitude = cJSON_GetObjectItemCaseSensitive(json.get(), ipWho ? "latitude" : "lat");
+  const cJSON *longitude = cJSON_GetObjectItemCaseSensitive(json.get(), ipWho ? "longitude" : "lon");
+  if (!cJSON_IsNumber(latitude) || !cJSON_IsNumber(longitude)) return false;
+  const double lat = latitude->valuedouble;
+  const double lon = longitude->valuedouble;
+  if (!(lat >= -90.0 && lat <= 90.0 && lon >= -180.0 && lon <= 180.0)) return false;
+
+  snprintf(location.coordinates, sizeof(location.coordinates), "%.2f,%.2f", lon, lat);
+  const cJSON *city = cJSON_GetObjectItemCaseSensitive(json.get(), "city");
+  const cJSON *timezone = cJSON_GetObjectItemCaseSensitive(json.get(), "timezone");
+  if (ipWho) timezone = cJSON_GetObjectItemCaseSensitive(timezone, "id");
+  if (cJSON_IsString(city) && strlen(city->valuestring) < sizeof(location.city))
+    strlcpy(location.city, city->valuestring, sizeof(location.city));
+  if (cJSON_IsString(timezone)) strlcpy(location.timezone, timezone->valuestring, sizeof(location.timezone));
+  return true;
 }
 
 bool fetchAutomaticWeatherLocation() {
-  if (!weatherAutoLocationEnabled) return true;
+  if (!activeWeatherSettings.automatic) return true;
   String json;
-  char latitude[20]{};
-  char longitude[20]{};
-  char city[sizeof(resolvedWeatherCity)]{};
-  char timezone[sizeof(resolvedWeatherTimezone)]{};
-  bool parsed = false;
-
-  // ipapi.co currently returns 403 for this device/network and consumed the
-  // clean boot-time TLS window before QWeather could use it. Prefer ipwho.is;
-  // the non-TLS ip-api.com endpoint remains the low-memory fallback.
-  if (fetchPublicJson("ipwho.is", "/", "IP location (ipwho.is)", json)) {
-    parsed = jsonScalarField(json, "latitude", latitude, sizeof(latitude)) &&
-             jsonScalarField(json, "longitude", longitude, sizeof(longitude));
-    jsonScalarField(json, "city", city, sizeof(city));
-    const int timezoneAt = json.indexOf("\"timezone\"");
-    if (timezoneAt >= 0)
-      jsonScalarField(json, "id", timezone, sizeof(timezone), timezoneAt);
-  }
-  if (!parsed) {
-    json = "";
-    memset(latitude, 0, sizeof(latitude));
-    memset(longitude, 0, sizeof(longitude));
-    memset(city, 0, sizeof(city));
-    memset(timezone, 0, sizeof(timezone));
-    if (fetchPlainHttpJson(
-          "ip-api.com",
-          "/json/?fields=status,message,city,lat,lon,timezone",
-          "IP location (ip-api.com)", json)) {
-      parsed = jsonScalarField(json, "lat", latitude, sizeof(latitude)) &&
-               jsonScalarField(json, "lon", longitude, sizeof(longitude));
-      jsonScalarField(json, "city", city, sizeof(city));
-      jsonScalarField(json, "timezone", timezone, sizeof(timezone));
-    }
-  }
-  if (!parsed) {
+  WeatherIpLocation location;
+  const bool located =
+    (fetchPublicJson("ipwho.is", "/?fields=success,latitude,longitude,city,timezone.id",
+                     "IP location (ipwho.is)", json) && parseWeatherIpLocation(json, true, location)) ||
+    (fetchPlainHttpJson("ip-api.com", "/json/?fields=status,city,lat,lon,timezone",
+                        "IP location (ip-api.com)", json) && parseWeatherIpLocation(json, false, location));
+  if (!located) {
+    if (!lockCurrentWeatherResult()) return false;
+    weatherIpLookupFailed = true;
+    weatherInfoPending = true;
+    weatherTrendPending = true;
+    portEXIT_CRITICAL(&stateMux);
     Serial.println("IP location: all providers failed");
     return false;
   }
-  const double lat = atof(latitude);
-  const double lon = atof(longitude);
-  if (lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0) {
-    Serial.println("IP location: coordinates out of range");
-    return false;
-  }
-  char location[sizeof(resolvedWeatherLocation)]{};
-  snprintf(location, sizeof(location), "%.5f,%.5f", lon, lat);
-  portENTER_CRITICAL(&stateMux);
-  strlcpy(resolvedWeatherLocation, location, sizeof(resolvedWeatherLocation));
-  strlcpy(resolvedWeatherCity, city[0] ? city : "自动定位",
-          sizeof(resolvedWeatherCity));
-  strlcpy(resolvedWeatherTimezone, timezone, sizeof(resolvedWeatherTimezone));
+  if (!lockCurrentWeatherResult()) return false;
+  strlcpy(resolvedWeatherLocation, location.coordinates, sizeof(resolvedWeatherLocation));
+  strlcpy(resolvedWeatherCity, location.city, sizeof(resolvedWeatherCity));
+  strlcpy(resolvedWeatherTimezone, location.timezone, sizeof(resolvedWeatherTimezone));
+  weatherCityLocalized = false;
+  weatherIpLookupFailed = false;
   weatherInfoPending = true;
   weatherTrendPending = true;
   portEXIT_CRITICAL(&stateMux);
@@ -3593,15 +3645,23 @@ bool fetchWeatherLocationName() {
   if (!fetchQWeatherJson(String("/geo/v2/city/lookup?location=") + location +
                          "&lang=zh&number=1", "QWeather city", json))
     return false;
-  char apiStatus[8]{};
   char city[sizeof(resolvedWeatherCity)]{};
-  char timezone[sizeof(resolvedWeatherTimezone)]{};
-  if (!jsonField(json, "code", apiStatus, sizeof(apiStatus)) ||
-      strcmp(apiStatus, "200") != 0 ||
-      !jsonField(json, "name", city, sizeof(city))) return false;
-  jsonField(json, "tz", timezone, sizeof(timezone));
-  portENTER_CRITICAL(&stateMux);
+  std::unique_ptr<cJSON, decltype(&cJSON_Delete)> locations(
+    cJSON_ParseWithOpts(json.c_str(), nullptr, true), cJSON_Delete);
+  const cJSON *code = cJSON_GetObjectItemCaseSensitive(locations.get(), "code");
+  if (!cJSON_IsString(code) || strcmp(code->valuestring, "200") != 0) return false;
+  const cJSON *place = cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(locations.get(), "location"), 0);
+  const cJSON *name = cJSON_GetObjectItemCaseSensitive(place, "name");
+  const cJSON *parent = cJSON_GetObjectItemCaseSensitive(place, "adm2");
+  const cJSON *zone = cJSON_GetObjectItemCaseSensitive(place, "tz");
+  const cJSON *cityName = cJSON_IsString(parent) && parent->valuestring[0] ? parent : name;
+  if (!cJSON_IsString(cityName) || !cityName->valuestring[0] || strlen(cityName->valuestring) >= sizeof(city))
+    return false;
+  const char *timezone = cJSON_IsString(zone) ? zone->valuestring : "";
+  strlcpy(city, cityName->valuestring, sizeof(city));
+  if (!lockCurrentWeatherResult()) return false;
   strlcpy(resolvedWeatherCity, city, sizeof(resolvedWeatherCity));
+  weatherCityLocalized = true;
   if (timezone[0])
     strlcpy(resolvedWeatherTimezone, timezone,
             sizeof(resolvedWeatherTimezone));
@@ -3640,7 +3700,7 @@ bool fetchWeather() {
   jsonField(json, "humidity", humidity, sizeof(humidity));
   jsonField(json, "windDir", windDirection, sizeof(windDirection));
   jsonField(json, "windScale", windScale, sizeof(windScale));
-  portENTER_CRITICAL(&stateMux);
+  if (!lockCurrentWeatherResult()) return false;
   const bool overridden = serialOverrideCode >= 0;
   if (!overridden) {
     temperatureC = parsedTemperature;
@@ -3723,7 +3783,7 @@ bool fetchHourlyForecast() {
     Serial.println("QWeather hourly: no usable forecast entries");
     return false;
   }
-  portENTER_CRITICAL(&stateMux);
+  if (!lockCurrentWeatherResult()) return false;
   memcpy(hourlyForecast, parsed, sizeof(hourlyForecast));
   hourlyForecastCount = count;
   weatherTrendPending = true;
@@ -3775,7 +3835,7 @@ bool fetchMinutelyPrecipitation() {
     Serial.println("QWeather minutely: no usable precipitation entries");
     return false;
   }
-  portENTER_CRITICAL(&stateMux);
+  if (!lockCurrentWeatherResult()) return false;
   memcpy(minutelyPrecipHundredths, parsed, sizeof(minutelyPrecipHundredths));
   minutelyPrecipCount = count;
   strlcpy(minutelyFirstTime, firstTime, sizeof(minutelyFirstTime));
@@ -3866,7 +3926,7 @@ bool fetchSunriseSunset() {
   const bool solarValid = parseQWeatherSunPayload(
     dailyJson, "3-day forecast", parsedSunrise, parsedSunset);
 
-  portENTER_CRITICAL(&stateMux);
+  if (!lockCurrentWeatherResult()) return false;
   memcpy(forecastDays, parsedDays, sizeof(forecastDays));
   if (haveDate && solarValid) {
     solarDate = localDateKey(current);
@@ -3921,7 +3981,7 @@ bool fetchAirQuality() {
         parsedAqi = static_cast<uint16_t>(constrain(atoi(aqi), 0, 999));
     }
   }
-  portENTER_CRITICAL(&stateMux);
+  if (!lockCurrentWeatherResult()) return false;
   currentAqi = parsedAqi;
   currentAqiValid = valid;
   weatherInfoPending = true;
@@ -3934,11 +3994,19 @@ bool fetchAirQuality() {
 void networkTask(void *) {
   // Let SNTP, the web server and Wi-Fi event callbacks finish their startup
   // allocations before the first TLS handshake.
+  portENTER_CRITICAL(&stateMux);
+  activeWeatherSettings = publishedWeatherSettings;
+  portEXIT_CRITICAL(&stateMux);
   uint32_t nextAttempt = millis() + WEATHER_BOOT_SETTLE_MS;
   uint8_t consecutiveSolarFailures = 0;
   while (true) {
     const uint32_t now = millis();
-    if (weatherRefreshRequested) {
+    portENTER_CRITICAL(&stateMux);
+    const bool configurationChanged =
+      activeWeatherSettings.revision != publishedWeatherSettings.revision;
+    if (configurationChanged) activeWeatherSettings = publishedWeatherSettings;
+    portEXIT_CRITICAL(&stateMux);
+    if (configurationChanged || weatherRefreshRequested) {
       weatherRefreshRequested = false;
       nextAttempt = 0;
       consecutiveSolarFailures = 0;
@@ -4017,16 +4085,16 @@ void networkTask(void *) {
       tlsMemoryPressureObserved = false;
       bool needAutomaticLocation = false;
       portENTER_CRITICAL(&stateMux);
-      needAutomaticLocation = weatherAutoLocationEnabled &&
+      needAutomaticLocation = activeWeatherSettings.automatic &&
                               resolvedWeatherLocation[0] == '\0';
       portEXIT_CRITICAL(&stateMux);
       const bool locationOk = !needAutomaticLocation ||
                               fetchAutomaticWeatherLocation();
-      if (!locationOk && !weatherLocation.isEmpty())
+      if (!locationOk && activeWeatherSettings.location[0])
         Serial.println("IP location unavailable; using manual fallback");
       bool needCityName = false;
       portENTER_CRITICAL(&stateMux);
-      needCityName = resolvedWeatherCity[0] == '\0';
+      needCityName = resolvedWeatherCity[0] == '\0' || !weatherCityLocalized;
       portEXIT_CRITICAL(&stateMux);
       bool weatherOk = false;
       bool solarOk = false;
@@ -4046,6 +4114,9 @@ void networkTask(void *) {
         qweatherSessionHttp = &qweatherHttp;
         qweatherSessionBegun = false;
         weatherOk = fetchWeather();
+        if (needCityName && !tlsMemoryPressureObserved &&
+            !(playerVideoMode && weatherPageVisible))
+          fetchWeatherLocationName();
         if (!tlsMemoryPressureObserved &&
             !(playerVideoMode && weatherPageVisible))
           solarOk = fetchSunriseSunset();
@@ -4058,9 +4129,6 @@ void networkTask(void *) {
         if (!tlsMemoryPressureObserved &&
             !(playerVideoMode && weatherPageVisible))
           aqiOk = fetchAirQuality();
-        if (needCityName && !tlsMemoryPressureObserved &&
-            !(playerVideoMode && weatherPageVisible))
-          fetchWeatherLocationName();
         qweatherHttp.end();
         qweatherClient.stop();
         qweatherSessionClient = nullptr;
@@ -4082,7 +4150,7 @@ void networkTask(void *) {
       // A missing RTC at boot gets one quick astronomy retry after NTP has
       // settled. Persistent astronomy/account errors must not pause playback
       // every minute forever; after that first retry use the normal cadence.
-      const bool quickRetry = !weatherOk ||
+      const bool quickRetry = !locationOk || !weatherOk ||
                                (!solarOk && consecutiveSolarFailures == 1);
       nextAttempt = (playerVideoMode && weatherPageVisible)
                       ? 0
@@ -4296,11 +4364,7 @@ void serviceTrendPage() {
   weatherTrendPending = false;
   portEXIT_CRITICAL(&stateMux);
 
-  const String displayedLocation = city[0] ? String(city)
-                                           : effectiveWeatherLocation();
-  lv_label_set_text(weatherTrendLocationLabel,
-                    displayedLocation.isEmpty() ? "位置未知"
-                                                : displayedLocation.c_str());
+  setPersonalText(weatherTrendLocationLabel, weatherLocationHeading(city).c_str());
 
   lv_chart_set_all_value(weatherHourlyChart, weatherHourlySeries,
                          LV_CHART_POINT_NONE);
@@ -4414,11 +4478,7 @@ void serviceInfoPage() {
   weatherInfoPending = false;
   portEXIT_CRITICAL(&stateMux);
 
-  const String displayedLocation = city[0] ? String(city)
-                                           : effectiveWeatherLocation();
-  lv_label_set_text(weatherInfoLocationLabel,
-                    displayedLocation.isEmpty() ? "位置未知"
-                                                : displayedLocation.c_str());
+  setPersonalText(weatherInfoLocationLabel, weatherLocationHeading(city).c_str());
   if (lastSuccess) {
     const uint32_t ageMinutes = (millis() - lastSuccess) / 60000UL;
     lv_label_set_text_fmt(weatherInfoUpdatedLabel, "%lu分钟前",
@@ -4638,7 +4698,14 @@ bool closeForLowPower() {
 }
 
 void requestWeatherRefresh() {
+  WeatherQuerySettings settings;
+  strlcpy(settings.host, weatherApiHost.c_str(), sizeof(settings.host));
+  strlcpy(settings.key, weatherApiKey.c_str(), sizeof(settings.key));
+  strlcpy(settings.location, weatherLocation.c_str(), sizeof(settings.location));
+  settings.automatic = weatherAutoLocationEnabled;
   portENTER_CRITICAL(&stateMux);
+  settings.revision = publishedWeatherSettings.revision + 1;
+  publishedWeatherSettings = settings;
   solarDate = 0;
   weatherLastSuccessAtMs = 0;
   weatherCode = 999;
@@ -4656,11 +4723,12 @@ void requestWeatherRefresh() {
   resolvedWeatherLocation[0] = '\0';
   resolvedWeatherCity[0] = '\0';
   resolvedWeatherTimezone[0] = '\0';
+  weatherCityLocalized = false;
+  weatherIpLookupFailed = false;
   weatherPending = true;
   weatherInfoPending = true;
   weatherTrendPending = true;
   portEXIT_CRITICAL(&stateMux);
-  weatherRefreshRequested = true;
 }
 
 bool serialCondition(const String &name, WeatherScene &scene, uint16_t &code) {
@@ -5130,6 +5198,7 @@ void serviceWeatherSerialCommands() {
 }
 
 void startWeatherNetworkService() {
+  WeatherWallpaper::requestWeatherRefresh();
   WeatherWallpaper::startNetworkService();
 }
 

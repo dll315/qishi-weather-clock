@@ -78,6 +78,8 @@ LV_FONT_DECLARE(weather_zh_20);
 
 namespace {
 
+void setPersonalText(lv_obj_t *label, const char *text);
+
 enum ClockFontId : uint8_t {
   CLOCK_FONT_MONTSERRAT = 0,
   CLOCK_FONT_KAMERON,
