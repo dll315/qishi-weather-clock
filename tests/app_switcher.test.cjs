@@ -1,0 +1,24 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { resolve } = require('node:path');
+const read = name => readFileSync(resolve(__dirname, '../arduino/08_LVGL_Clock', name), 'utf8');
+
+test('pointer reads handle the app switcher using corrected logical coordinates', () => {
+  assert.ok(read('clock_hardware.inc').includes('trackSwitcherTouch(true, logicalX, logicalY)'));
+  assert.ok(read('clock_hardware.inc').includes('trackSwitcherTouch(false, 0, 0)'));
+});
+
+test('closing an app uses its lifecycle and preserves other sessions', () => {
+  const code = read('clock_switcher.inc');
+  assert.ok(code.includes('forgetSwitcherApp'));
+  assert.ok(code.includes('stopMusicPlayback()'));
+  assert.ok(code.includes('stopXiaozhiSession()'));
+  assert.ok(code.includes('hideWeatherWallpaperPage(false, false)'));
+});
+
+test('the switcher has a quick controls shortcut and guards direct video drawing', () => {
+  assert.ok(read('clock_switcher.inc').includes('SwitcherAction::Controls'));
+  assert.ok(read('clock_hardware.inc').includes('!appSwitcherVisible'));
+  assert.ok(read('clock_weather.inc').includes('controlPanelVisible || controlPanelShowRequested || appSwitcherVisible'));
+});
