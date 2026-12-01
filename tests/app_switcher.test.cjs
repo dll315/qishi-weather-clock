@@ -31,3 +31,11 @@ test('close and resume have separate non-overlapping controls on each row', () =
   assert.match(code, /lv_obj_add_event_cb\(resume,/);
   assert.match(code, /TABLER_ICON_X, 32/);
 });
+
+test('wooden fish always uses its built-in art and sound', () => {
+  const code = read('clock_gadgets.inc').split('constexpr uint32_t WOODEN_FISH_SAMPLE_RATE')[1];
+  assert.ok(code);
+  assert.match(code, /lv_draw_img\(ctx, &style, &area, &woodenFishClassicImage\)/);
+  assert.match(code, /woodenFishStrike\[frame\]/);
+  assert.doesNotMatch(code, /\/wooden-fish\/|woodenFishCard|mountMusicSd\(/);
+});

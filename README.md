@@ -16,15 +16,17 @@
 
 ## 下载固件和天气壁纸
 
-[GitHub Releases](https://github.com/dll315/qishi-weather-clock/releases/latest) 提供与公开源码对应的烧录镜像、动态天气壁纸和 `SHA256SUMS.txt`。
+[GitHub Releases](https://github.com/dll315/qishi-weather-clock/releases/latest) 提供与公开源码对应的烧录镜像和 `SHA256SUMS.txt`。动态天气壁纸可单独下载。
 
 | 发布文件 | 用途 |
 | --- | --- |
 | `Full16MB.bin` | 首次安装的完整 16 MB 镜像，从 `0x0` 写入 |
 | `UpdateApp.bin` | 已运行相同分区版本时仅更新应用，从 `0x10000` 写入，关闭全片擦除 |
-| `qishi-weather-wallpapers-tf.zip` | 6 类天气的 12 个横竖屏 JWP 壁纸，解压后将 `wallpaper` 放入 FAT32 TF 卡根目录 |
+| [qishi-weather-wallpapers-tf.zip](https://github.com/dll315/qishi-weather-clock/releases/download/v1.0.0/qishi-weather-wallpapers-tf.zip) | 6 类天气的 12 个横竖屏 JWP 壁纸，解压后将 `wallpaper` 放入 FAT32 TF 卡根目录 |
 
-公开版木鱼使用项目自制图案与合成敲击音。图片中的时间、天气与网络信息为演示数据。
+经典木鱼图案和上一版敲击音由固件内置，开机即可使用。 [木鱼界面](docs/images/10-wooden-fish.png)
+
+图片中的时间、天气与网络信息为演示数据。
 
 ## 从源码构建
 

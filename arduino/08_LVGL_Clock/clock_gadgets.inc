@@ -156,53 +156,6 @@ constexpr uint16_t WOODEN_FISH_SAMPLE_COUNT = std::size(woodenFishStrike);
 
 constexpr uint16_t WOODEN_FISH_WIDTH = 220;
 constexpr uint16_t WOODEN_FISH_HEIGHT = 165;
-constexpr size_t WOODEN_FISH_IMAGE_BYTES = WOODEN_FISH_WIDTH * WOODEN_FISH_HEIGHT * 3;
-constexpr size_t WOODEN_FISH_MAX_FRAMES = WOODEN_FISH_SAMPLE_RATE * 2;
-lv_img_dsc_t woodenFishCardImage = {};
-int16_t *woodenFishCardAudio = nullptr;
-uint16_t woodenFishCardFrames = 0;
-
-uint8_t *loadWoodenFishAsset(const char *path, size_t requiredSize, size_t maximumSize, size_t &size) {
-  File file = SD.open(path, FILE_READ);
-  size = file ? file.size() : 0;
-  if (!size || size > maximumSize || (requiredSize && size != requiredSize)) return nullptr;
-  auto *data = static_cast<uint8_t *>(heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  if (!data) return nullptr;
-  if (file.read(data, size) == size) return data;
-  free(data);
-  return nullptr;
-}
-
-void loadWoodenFishCardAssets() {
-  if (!weatherWallpaperSdReadyForOtherUsers() || !mountMusicSd()) return;
-  size_t size = 0;
-  auto *image = loadWoodenFishAsset("/wooden-fish/fish.rgb565a", WOODEN_FISH_IMAGE_BYTES,
-                                   WOODEN_FISH_IMAGE_BYTES, size);
-  if (image) {
-    woodenFishCardImage.header.cf = LV_IMG_CF_TRUE_COLOR_ALPHA;
-    woodenFishCardImage.header.w = WOODEN_FISH_WIDTH;
-    woodenFishCardImage.header.h = WOODEN_FISH_HEIGHT;
-    woodenFishCardImage.data_size = size;
-    woodenFishCardImage.data = image;
-  }
-
-  auto *audio = loadWoodenFishAsset("/wooden-fish/strike.s16", 0,
-                                   WOODEN_FISH_MAX_FRAMES * sizeof(int16_t), size);
-  if (audio && size >= sizeof(int16_t) && size % sizeof(int16_t) == 0) {
-    woodenFishCardAudio = reinterpret_cast<int16_t *>(audio);
-    woodenFishCardFrames = size / sizeof(int16_t);
-  } else {
-    free(audio);
-  }
-}
-
-void releaseWoodenFishCardAssets() {
-  free(const_cast<uint8_t *>(woodenFishCardImage.data));
-  woodenFishCardImage = {};
-  free(woodenFishCardAudio);
-  woodenFishCardAudio = nullptr;
-  woodenFishCardFrames = 0;
-}
 
 bool woodenFishOwnsOutput() { return woodenFishAudioActive; }
 
@@ -223,8 +176,7 @@ void serviceWoodenFishAudio(uint32_t now) {
     stopWoodenFishAudio();
     return;
   }
-  const uint16_t frames = woodenFishCardFrames ? woodenFishCardFrames : WOODEN_FISH_SAMPLE_COUNT;
-  const int16_t *samples = woodenFishCardAudio ? woodenFishCardAudio : woodenFishStrike;
+  constexpr uint16_t frames = WOODEN_FISH_SAMPLE_COUNT;
   if (!audioVolume || birthdayChimeActive || alarmToneActive || musicGenerator ||
       videoAudioActive || xiaozhiAudioOwned()) {
     stopWoodenFishAudio();
@@ -266,7 +218,7 @@ void serviceWoodenFishAudio(uint32_t now) {
   auto strikeSample = [&](uint16_t frame) -> int32_t {
     constexpr uint16_t fadeFrames = 48;
     const uint16_t edge = min<uint16_t>(frame, frames - frame - 1);
-    return static_cast<int32_t>(samples[frame]) * min(edge, fadeFrames) / fadeFrames;
+    return static_cast<int32_t>(woodenFishStrike[frame]) * min(edge, fadeFrames) / fadeFrames;
   };
   // Two voices keep a fresh strike audible while the previous strike decays.
   // Advance only by the samples the non-blocking I2S write accepted.
@@ -318,8 +270,7 @@ void drawWoodenFish(lv_event_t *event) {
   lv_draw_img_dsc_t style;
   lv_draw_img_dsc_init(&style);
   style.recolor = lv_color_hex(0xE6B582);
-  const auto *image = woodenFishCardImage.data ? &woodenFishCardImage : &woodenFishClassicImage;
-  lv_draw_img(ctx, &style, &area, image);
+  lv_draw_img(ctx, &style, &area, &woodenFishClassicImage);
 }
 
 void updateWoodenFishCounter() {
@@ -397,7 +348,6 @@ void showWoodenFishPage() {
       updateWoodenFishCounter();
     });
   }
-  loadWoodenFishCardAssets();
   woodenFishPageVisible = true;
   updateWoodenFishCounter();
   updateWoodenFishSound();
@@ -412,7 +362,6 @@ void hideWoodenFishPage(bool returnToMenu) {
   woodenFishAnimating = false;
   lv_obj_add_flag(woodenFishPulse, LV_OBJ_FLAG_HIDDEN);
   lv_obj_add_flag(woodenFishPage, LV_OBJ_FLAG_HIDDEN);
-  releaseWoodenFishCardAssets();
   if (returnToMenu) showAppMenu(false);
 }
 
